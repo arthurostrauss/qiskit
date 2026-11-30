@@ -166,7 +166,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Type {
     from_py_object
 )]
 #[derive(PartialEq, Clone, Copy, Debug, Hash)]
-struct PyType(TypeKind);
+pub(super) struct PyType(TypeKind);
 
 #[cfg(feature = "py")]
 #[pymethods]
@@ -226,7 +226,7 @@ enum TypeKind {
     from_py_object
 )]
 #[derive(PartialEq, Clone, Copy, Debug, Hash)]
-struct PyBool;
+pub(super) struct PyBool;
 
 #[cfg(feature = "py")]
 #[pymethods]
@@ -261,7 +261,7 @@ impl PyBool {
     from_py_object
 )]
 #[derive(PartialEq, Clone, Copy, Debug, Hash)]
-struct PyDuration;
+pub(super) struct PyDuration;
 
 #[cfg(feature = "py")]
 #[pymethods]
@@ -298,7 +298,7 @@ impl PyDuration {
     from_py_object
 )]
 #[derive(PartialEq, Clone, Copy, Debug, Hash)]
-struct PyFloat;
+pub(super) struct PyFloat;
 
 #[cfg(feature = "py")]
 #[pymethods]
@@ -333,7 +333,7 @@ impl PyFloat {
     from_py_object
 )]
 #[derive(PartialEq, Clone, Copy, Debug, Hash)]
-struct PyUint(u32);
+pub(super) struct PyUint(u32);
 
 #[cfg(feature = "py")]
 #[pymethods]
