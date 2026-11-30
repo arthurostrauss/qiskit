@@ -32,6 +32,6 @@ pub(crate) mod classical_mod {
     #[pymodule]
     mod types {
         #[pymodule_export]
-        use crate::classical::types::{PyBool, PyDuration, PyFloat, PyType, PyUint};
+        use crate::classical::types::{PyArray, PyBool, PyDuration, PyFloat, PyType, PyUint};
     }
 }

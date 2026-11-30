@@ -372,7 +372,7 @@ impl PyUint {
     from_py_object
 )]
 #[derive(PartialEq, Clone, Copy, Debug, Hash)]
-struct PyArray {
+pub(super) struct PyArray {
     elem: ScalarKind,
     elem_width: u32,
     size: u32,
