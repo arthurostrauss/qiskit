@@ -125,7 +125,10 @@ pub static EXPORT_RENAME: &[(&str, &str)] = &[
     ("CUnaryOpType", "UnaryOpType"),
     ("CCastExprInfo", "CastExprInfo"),
     ("CIndexExprInfo", "IndexExprInfo"),
+    ("Range", "RangeExpr"),
+    ("CRangeExprInfo", "RangeExprInfo"),
     ("CExprType", "ExprType"),
+    ("CVarKind", "VarKind"),
     ("CExprTypeInfo", "ExprTypeInfo"),
     ("CBigUint", "BigUint"),
     ("CArrayTypeInfo", "ArrayTypeInfo"),
@@ -142,8 +145,12 @@ pub static EXPORT_RENAME: &[(&str, &str)] = &[
     ("CSymbolType", "SymbolType"),
     ("CSymbolInfo", "SymbolInfo"),
     ("CLoopCollectionType", "LoopCollectionType"),
+    ("CLoopCollection", "LoopCollection"),
+    ("CLoopCollectionValue", "LoopCollectionValue"),
     ("CLoopParamKind", "LoopParamKind"),
     ("CLoopElements", "LoopElements"),
+    ("CLoopParamValue", "LoopParamValue"),
+    ("CLoopRange", "LoopRange"),
 ];
 pub static EXPORT_VERBATIM: &[&str] = &["PyObject"];
 

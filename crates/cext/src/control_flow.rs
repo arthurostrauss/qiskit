@@ -16,7 +16,7 @@ use std::ptr;
 
 use qiskit_circuit::bit::ClassicalRegister;
 use qiskit_circuit::circuit_data::CircuitData;
-use qiskit_circuit::classical::expr::{Binary, BinaryOp, Expr, Value, Var};
+use qiskit_circuit::classical::expr::{Binary, BinaryOp, Expr, Range, Value, Var};
 use qiskit_circuit::classical::types::Type;
 use qiskit_circuit::duration::Duration;
 use qiskit_circuit::operations::{
@@ -36,6 +36,7 @@ use qiskit_circuit::bit::{ShareableClbit, ShareableQubit};
 use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::operations::{Param, StandardGate, StandardInstruction};
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
+use qiskit_circuit::var_stretch_container::VarType;
 
 /// Represents a control flow instruction in a ``QkCircuit``.
 ///
@@ -249,14 +250,14 @@ pub enum CSymbolType {
 #[repr(C)]
 pub struct CSymbolInfo {
     /// The type of symbol (standalone or element)
-    ty: CSymbolType,
+    pub ty: CSymbolType,
     /// A null-terminated C string containing the symbol name. For standalone symbols,
     /// this is the variable name. For element symbols, this is the base name of the parameter
     /// vector. The caller is responsible for freeing this string using `qk_str_free`.
-    name: *mut c_char,
+    pub name: *mut c_char,
     /// For element symbols, this is the index into the parameter vector. For standalone
     /// symbols, this field is unused and should be ignored.
-    index: usize,
+    pub index: usize,
 }
 
 /// The type of collection used in a ForLoop control flow instruction.
@@ -277,11 +278,53 @@ pub enum CLoopCollectionType {
 /// a pointer to the array of loop elements and the number of elements in the array.
 /// The pointer is borrowed and must not be freed by the caller.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct CLoopElements {
     /// Pointer to the array of loop elements.
-    elements: *const isize,
+    pub elements: *const isize,
     /// Number of elements in the array.
-    len: usize,
+    pub len: usize,
+}
+
+/// A range of values for a ForLoop control flow instruction.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CLoopRange {
+    /// The first value of the range.
+    pub start: i64,
+    /// The value the range stops before.
+    pub stop: i64,
+    /// The difference between successive values.
+    pub step: i64,
+}
+
+/// The value selected by a ``QkLoopCollectionType``.
+#[repr(C)]
+pub union CLoopCollectionValue {
+    /// An explicit list of integers.
+    pub elements: *const CLoopElements,
+    /// A Python-style range with an exclusive stop.
+    pub range: *const CLoopRange,
+    /// A borrowed classical range with an inclusive stop.
+    pub expr_range: *const Range,
+}
+
+/// A tagged collection for constructing a for loop.
+#[repr(C)]
+pub struct CLoopCollection {
+    /// Selects the active member of ``value``.
+    pub kind: CLoopCollectionType,
+    /// The collection, interpreted according to ``kind``.
+    pub value: CLoopCollectionValue,
+}
+
+/// A union to hold the loop variable of a ForLoop.
+#[repr(C)]
+pub union CLoopParamValue {
+    /// The loop parameter (active when ``kind`` is ``QkLoopParamKind_Parameter``)
+    pub symbol: *const CSymbolInfo,
+    /// The loop variable (active when ``kind`` is ``QkLoopParamKind_Variable``)
+    pub variable: *const Var,
 }
 
 /// @ingroup QkControlFlow
@@ -924,7 +967,7 @@ pub unsafe extern "C" fn qk_control_flow_box_duration_expr(
 /// Get the type of collection used in a ForLoop control flow instruction.
 ///
 /// This function determines whether a ForLoop iterates over an explicit list of elements
-/// or a Python-style range.
+/// over a Python-style range, or over a classical range expression.
 ///
 /// @param cf_inst A pointer to a control flow instruction that must be a ForLoop.
 ///
@@ -1071,6 +1114,31 @@ pub unsafe extern "C" fn qk_control_flow_loop_range(
             *out_step = -1;
         }
     };
+}
+
+/// @ingroup QkControlFlow
+/// Borrow the classical range of a for loop with collection kind ``QkLoopCollectionType_ExprRange``.
+///
+/// Use `qk_range_expr_info` to inspect its inclusive bounds and step. The pointer remains valid
+/// for the lifetime of the control flow instruction. Returns ``NULL`` for other instructions
+/// and collection kinds.
+///
+/// # Safety
+///
+/// ``cf_inst`` must be a valid, non-null pointer to a ``QkControlFlowInstruction``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_control_flow_loop_expr_range(
+    cf_inst: *const CControlFlowInstruction,
+) -> *const Range {
+    // SAFETY: The caller guarantees that cf_inst points to a valid instruction.
+    let cf_inst = unsafe { &*cf_inst };
+    match &cf_inst.control_flow_inst().control_flow {
+        ControlFlow::ForLoop {
+            collection: ForCollection::Range(range),
+            ..
+        } => ptr::from_ref(range),
+        _ => ptr::null(),
+    }
 }
 
 /// @ingroup QkControlFlow
@@ -2321,6 +2389,19 @@ fn extract_if_while_condition(instruction: &ControlFlowInstruction) -> Option<&C
         ControlFlow::IfElse { condition } | ControlFlow::While { condition } => Some(condition),
         _ => None,
     }
+}
+
+/// cbindgen:qk-vtable-rules=[no-export]
+/// cbindgen:no-export
+#[allow(clippy::missing_safety_doc)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inner_test_add_input_var(
+    circuit: *mut CircuitData,
+    var: *const Var,
+) -> bool {
+    let circuit = unsafe { &mut *circuit };
+    let var = unsafe { &*var };
+    circuit.add_var(var.clone(), VarType::Input).is_ok()
 }
 
 #[cfg(test)]

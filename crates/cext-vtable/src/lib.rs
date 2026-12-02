@@ -164,6 +164,8 @@ mod circuit {
             export_fn!(qk_circuit_box),
             export_fn!(qk_circuit_box_duration_info),
             export_fn!(qk_circuit_box_duration_expr),
+            export_fn!(qk_circuit_for_loop_range),
+            export_fn!(qk_circuit_for_loop_elements),
         ]
     });
 }
@@ -565,7 +567,11 @@ mod transpiler {
 mod classical_expr {
     use crate::impl_::prelude::*;
     #[cfg(feature = "addr")]
-    use qiskit_cext::classical_expr::*;
+    use qiskit_cext::{
+        circuit::{qk_circuit_for_loop, qk_circuit_for_loop_expr_range},
+        classical_expr::*,
+        control_flow::qk_control_flow_loop_expr_range,
+    };
 
     pub static FUNCTIONS: ExportedFunctions = ExportedFunctions::leaves(50, || {
         vec![
@@ -596,10 +602,21 @@ mod classical_expr {
             export_fn!(qk_value_new_uint),
             export_fn!(qk_value_new_biguint),
             export_fn!(qk_value_free),
+            // Preserve the fork's array slots, which overlap the slots for upstream's new accessors.
             export_fn!(qk_var_array_type_info),
             export_fn!(qk_value_array_type_info),
             export_fn!(qk_value_array_len),
             export_fn!(qk_value_array_element),
+            export_fn!(qk_var_kind),
+            export_fn!(qk_var_clbit),
+            export_fn!(qk_var_register),
+            export_fn!(qk_expr_as_range),
+            export_fn!(qk_range_expr_info),
+            export_fn!(qk_range_expr_new),
+            export_fn!(qk_range_expr_free),
+            export_fn!(qk_control_flow_loop_expr_range),
+            export_fn!(qk_circuit_for_loop_expr_range),
+            export_fn!(qk_circuit_for_loop),
         ]
     });
 }

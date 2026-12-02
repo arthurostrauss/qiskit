@@ -10,13 +10,11 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-#[cfg(any(feature = "py", test))]
 use crate::classical::expr::cast::Cast;
 use crate::classical::expr::{Expr, Value};
 #[cfg(feature = "py")]
 use crate::classical::expr::{ExprKind, PyExpr};
 use crate::classical::types::Type;
-#[cfg(any(feature = "py", test))]
 use num_bigint::BigUint;
 #[cfg(feature = "py")]
 use pyo3::prelude::*;
@@ -24,18 +22,15 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyTuple};
 #[cfg(feature = "py")]
 use pyo3::{IntoPyObjectExt, intern};
-#[cfg(feature = "py")]
-use std::boxed::Box;
 
 /// A range expression that represents a sequence of values.
 ///
-/// The step is always Some(Expr) as it defaults to 1 when not explicitly provided.
-/// This avoids the need for unwrap() calls throughout the codebase.
+/// The step defaults to 1 when not explicitly provided.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Range {
     pub start: Expr,
     pub stop: Expr,
-    pub step: Expr, // Always Some(Expr) - defaults to 1 when not provided
+    pub step: Expr,
     pub ty: Type,
     pub constant: bool,
 }
@@ -117,6 +112,56 @@ fn extract_const_uint(expr: &Expr) -> Result<isize, MaterializeError> {
 }
 
 impl Range {
+    /// Construct a range from unsigned bounds, promoting them to a common type.
+    ///
+    /// An explicit type makes any required casts explicit. Otherwise the widest bound determines
+    /// the type. Returns `None` if a bound or the explicit type is not an unsigned integer.
+    pub fn new(start: Expr, stop: Expr, step: Option<Expr>, ty: Option<Type>) -> Option<Self> {
+        let mut width = 0;
+        for expr in [&start, &stop].into_iter().chain(step.as_ref()) {
+            let Type::Uint(bound_width) = expr.ty() else {
+                return None;
+            };
+            width = width.max(bound_width);
+        }
+
+        let implicit = ty.is_none();
+        let ty = ty.unwrap_or(Type::Uint(width));
+        if !matches!(ty, Type::Uint(_)) {
+            return None;
+        }
+
+        let cast = |operand: Expr| {
+            if operand.ty() == ty {
+                operand
+            } else {
+                Expr::Cast(Box::new(Cast {
+                    constant: operand.is_const(),
+                    operand,
+                    ty,
+                    implicit,
+                }))
+            }
+        };
+
+        let step = step.unwrap_or_else(|| {
+            Value::Uint {
+                raw: BigUint::from(1u32),
+                ty,
+            }
+            .into()
+        });
+        let constant = start.is_const() && stop.is_const() && step.is_const();
+
+        Some(Self {
+            start: cast(start),
+            stop: cast(stop),
+            step: cast(step),
+            ty,
+            constant,
+        })
+    }
+
     /// Returns the length of the range.
     ///
     /// For constant ranges, matches OpenQASM 3 inclusive-stop semantics
@@ -191,24 +236,6 @@ fn py_value_to_expr(_py: Python, value: &Bound<PyAny>) -> PyResult<Expr> {
     }
 }
 
-/// Helper function to determine the common type with maximum bit width
-#[cfg(feature = "py")]
-fn determine_common_max_type(types: &[Type]) -> Type {
-    let mut max_type = types[0];
-
-    for &ty in types.iter().skip(1) {
-        if let (Type::Uint(max_width), Type::Uint(width)) = (&max_type, &ty) {
-            // If both types are Uint, take the one with the largest bit width
-            if width > max_width {
-                max_type = ty;
-            }
-        }
-        // For any other type combinations, keep the first type
-    }
-
-    max_type
-}
-
 /// A range expression with OpenQASM 3 inclusive-stop semantics.
 ///
 /// Unlike Python's built-in :class:`range`, both ``start`` and ``stop`` are inclusive.
@@ -245,116 +272,16 @@ impl PyRangeExpr {
         step: Option<&Bound<PyAny>>,
         ty: Option<Type>,
     ) -> PyResult<Py<Self>> {
-        let start_expr = py_value_to_expr(py, start)?;
-        let stop_expr = py_value_to_expr(py, stop)?;
-        // Store whether the type was explicitly specified or implicitly determined
-        let is_implicit_promotion = ty.is_none();
-
-        // Determine the target type for the Range and its expressions
-        let target_ty = if let Some(explicit_ty) = ty {
-            // Verify that the explicit type is indeed a Uint
-            if !matches!(explicit_ty, Type::Uint(_)) {
-                return Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(
-                    "Range type must be an unsigned integer type",
-                ));
-            }
-            explicit_ty
-        } else {
-            // When no explicit type is provided, determine the common type from start and stop
-            // If step is provided, include it in the type determination
-            let mut types = vec![start_expr.ty(), stop_expr.ty()];
-            if let Some(step) = step {
-                // If step is provided, we need to convert it first to get its type
-                let step_expr_temp = py_value_to_expr(py, step)?;
-                types.push(step_expr_temp.ty());
-            }
-            determine_common_max_type(&types)
-        };
-
-        // Create step expression - either from provided value or default to 1 in the target type
-        let step_expr = if let Some(step) = step {
-            py_value_to_expr(py, step)?
-        } else {
-            // Default step of 1 in the target type (Uint-only validation follows below).
-            Value::Uint {
-                raw: BigUint::from(1u64),
-                ty: target_ty,
-            }
-            .into()
-        };
-
-        let constant = start_expr.is_const() && stop_expr.is_const() && step_expr.is_const();
-
-        // Apply casts to any expressions with types different from the target type
-        // For Range expressions, we only handle Uint types
-        if !matches!(target_ty, Type::Uint(_)) {
-            return Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(
+        let start = py_value_to_expr(py, start)?;
+        let stop = py_value_to_expr(py, stop)?;
+        if ty.is_some_and(|ty| !matches!(ty, Type::Uint(_))) {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
                 "Range type must be an unsigned integer type",
             ));
         }
-
-        let (start_expr, stop_expr, step_expr) = {
-            // Create necessary Cast expressions for start if needed
-            let start_ty = start_expr.ty();
-            let start_const = start_expr.is_const();
-            let start_expr = if target_ty != start_ty {
-                Expr::Cast(Box::new(Cast {
-                    operand: start_expr,
-                    ty: target_ty,
-                    constant: start_const,
-                    // Mark as implicit if the type was determined via promotion
-                    implicit: is_implicit_promotion,
-                }))
-            } else {
-                start_expr
-            };
-
-            // Create necessary Cast expressions for stop if needed
-            let stop_ty = stop_expr.ty();
-            let stop_const = stop_expr.is_const();
-            let stop_expr = if target_ty != stop_ty {
-                Expr::Cast(Box::new(Cast {
-                    operand: stop_expr,
-                    ty: target_ty,
-                    constant: stop_const,
-                    // Mark as implicit if the type was determined via promotion
-                    implicit: is_implicit_promotion,
-                }))
-            } else {
-                stop_expr
-            };
-
-            // Create necessary Cast expressions for step if needed
-            let step_ty = step_expr.ty();
-            let step_const = step_expr.is_const();
-            let step_expr = if target_ty != step_ty {
-                Expr::Cast(Box::new(Cast {
-                    operand: step_expr,
-                    ty: target_ty,
-                    constant: step_const,
-                    // Mark as implicit if the type was determined via promotion
-                    implicit: is_implicit_promotion,
-                }))
-            } else {
-                step_expr
-            };
-
-            (start_expr, stop_expr, step_expr)
-        };
-
-        Py::new(
-            py,
-            (
-                PyRangeExpr(Range {
-                    start: start_expr,
-                    stop: stop_expr,
-                    step: step_expr,
-                    ty: target_ty,
-                    constant,
-                }),
-                PyExpr(ExprKind::Range),
-            ),
-        )
+        let step = step.map(|step| py_value_to_expr(py, step)).transpose()?;
+        let range = Range::new(start, stop, step, ty).expect("range types are validated above");
+        Py::new(py, (PyRangeExpr(range), PyExpr(ExprKind::Range)))
     }
 
     #[getter]
@@ -463,6 +390,26 @@ mod tests {
     use super::*;
     use crate::classical::expr::Var;
     use uuid::Uuid;
+
+    #[test]
+    fn test_new_promotes_bounds_and_keeps_the_stop_inclusive() {
+        let start = Value::Uint {
+            raw: BigUint::from(2u32),
+            ty: Type::Uint(4),
+        }
+        .into();
+        let stop = Value::Uint {
+            raw: BigUint::from(5u32),
+            ty: Type::Uint(8),
+        }
+        .into();
+        let range = Range::new(start, stop, None, None).unwrap();
+
+        assert_eq!(range.ty, Type::Uint(8));
+        assert!(matches!(range.start, Expr::Cast(ref cast) if cast.implicit));
+        assert_eq!(range.try_materialize_bounds(), Ok((2, 5, 1)));
+        assert_eq!(range.len(), 4);
+    }
 
     #[test]
     fn test_materialize_bounds() {
