@@ -174,7 +174,7 @@ impl From<Type> for CExprTypeInfo {
             } => CExprTypeInfo {
                 ty: CExprType::Array,
                 width: match elem {
-                    ScalarKind::Uint => *elem_width,
+                    ScalarKind::Uint => elem_width,
                     _ => 0,
                 },
             },
@@ -433,7 +433,7 @@ fn array_type_info(ty: &Type) -> CArrayTypeInfo {
         panic!("array type info requested for a non-array type")
     };
     CArrayTypeInfo {
-        elem: CExprTypeInfo::from(&Type::from_scalar(*elem, *elem_width)),
+        elem: CExprTypeInfo::from(Type::from_scalar(*elem, *elem_width)),
         size: *size,
     }
 }
@@ -970,7 +970,7 @@ pub unsafe extern "C" fn qk_range_expr_info(range: *const Range) -> CRangeExprIn
         start: ptr::from_ref(&range.start),
         stop: ptr::from_ref(&range.stop),
         step: ptr::from_ref(&range.step),
-        ty: CExprTypeInfo::from(&range.ty),
+        ty: CExprTypeInfo::from(range.ty),
         constant: range.constant,
     }
 }
@@ -1514,9 +1514,9 @@ pub unsafe extern "C" fn qk_var_type_info(var: *const Var) -> CExprTypeInfo {
     let var = unsafe { &*var };
 
     let ty = match var {
-        Var::Standalone { ty, .. } => ty,
-        Var::Register { ty, .. } => ty,
-        Var::Bit { .. } => &Type::Bool,
+        Var::Standalone { ty, .. } => *ty,
+        Var::Register { ty, .. } => *ty,
+        Var::Bit { .. } => Type::Bool,
     };
 
     CExprTypeInfo::from(ty)
